@@ -22,8 +22,8 @@ binding = "ASSETS"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "server-monitor-db"
-database_id = "57da2380-cf76-4b99-8fc3-9b6c8e57b286"
+database_name = "server-monitor-db-apac"
+database_id = "033f2c09-6ed9-4a88-8101-80da0046053f"
 
 # Durable Objects：实时指标广播中心
 # 注意：首次部署前需要执行 `wrangler durable-object create MetricsBroadcaster --class MetricsBroadcaster`
