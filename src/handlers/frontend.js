@@ -8,6 +8,7 @@ import {
   parseCspOrigins,
   buildApiDomainsWithWs,
   buildCspHeader,
+  computeCspScriptHash,
   buildBackgroundStyle,
   stripCspMeta,
   injectApiBase
@@ -117,7 +118,7 @@ function getEnvApiBases(env) {
   return parseCspOrigins(env?.API_BASE || '');
 }
 
-function injectAppearanceSettings(html, settings, env = {}) {
+async function injectAppearanceSettings(html, settings, env = {}) {
   let modifiedHtml = stripCspMeta(html);
 
   modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);
@@ -134,7 +135,19 @@ function injectAppearanceSettings(html, settings, env = {}) {
     ...parseCspOrigins(cspApi)
   ];
   const apiDomains = buildApiDomainsWithWs(rawApiDomains);
-  const csp = buildCspHeader({ staticDomains, apiDomains });
+
+  // 计算注入内联脚本的哈希，CSP 用哈希放行代替 'unsafe-inline'
+  const inlineScripts = [];
+  const inlineScriptRe = /<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
+  if (settings.custom_head) {
+    let match;
+    while ((match = inlineScriptRe.exec(settings.custom_head))) {
+      if (match[1]) inlineScripts.push(match[1]);
+    }
+  }
+  if (settings.custom_script) inlineScripts.push(settings.custom_script);
+  const scriptHashes = [...new Set(await Promise.all(inlineScripts.map(computeCspScriptHash)))];
+  const csp = buildCspHeader({ staticDomains, apiDomains, scriptHashes });
 
   if (settings.custom_head) {
     modifiedHtml = insertBeforeHeadClose(modifiedHtml, settings.custom_head);
@@ -427,8 +440,8 @@ async function loadThemeIndex(themeUrl) {
   return normalizeThemeAssetUrls(await response.text());
 }
 
-function buildHtmlResponse(html, settings, request, env = {}, previewThemeUrl = '') {
-  const rendered = injectAppearanceSettings(html, settings, env);
+async function buildHtmlResponse(html, settings, request, env = {}, previewThemeUrl = '') {
+  const rendered = await injectAppearanceSettings(html, settings, env);
   const headers = new Headers({
     'Content-Type': 'text/html;charset=UTF-8',
     'X-Content-Type-Options': 'nosniff',
@@ -527,7 +540,7 @@ export async function serveFrontend(request, env, settings = null) {
   if (!shouldUseBuiltinFrontend(path) && effectiveThemeUrl) {
     const themeHtml = await loadThemeIndex(effectiveThemeUrl);
     if (themeHtml) {
-      return buildHtmlResponse(themeHtml, settings, request, env, previewThemeUrl);
+      return await buildHtmlResponse(themeHtml, settings, request, env, previewThemeUrl);
     }
     return buildThemeIndexErrorResponse();
   }
@@ -536,7 +549,7 @@ export async function serveFrontend(request, env, settings = null) {
   const html = files['dashboard.html'];
 
   if (html) {
-    return buildHtmlResponse(html, settings, request, env);
+    return await buildHtmlResponse(html, settings, request, env);
   }
 
   return new Response('Frontend not available. Please build the frontend first with `npm run build:frontend`.', {

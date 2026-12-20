@@ -50,6 +50,31 @@ export async function initDatabase(db) {
   if (dbInitialized) return;
 
   debug('初始化数据库');
+
+  // 快路径：D1 主库可能远离边缘节点，把原本 5 次串行往返合并成 1 条只读 SQL。
+  // 仅在表结构完整、已完成分区优化时才跳过初始化，否则回落到下面的完整流程。
+  try {
+    const ready = await db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='settings') AS has_settings,
+        (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='servers') AS has_servers,
+        (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='metrics_history') AS has_history,
+        (SELECT json_extract(value, '$.servers_optimized') FROM settings WHERE key='site_options') AS servers_optimized,
+        (SELECT COUNT(*) FROM pragma_table_info('servers') WHERE name IN ('history_partition_id', 'timestamp')) AS opt_cols
+    `).first();
+    if (ready
+      && Number(ready.has_settings) === 1
+      && Number(ready.has_servers) === 1
+      && Number(ready.has_history) === 1
+      && String(ready.servers_optimized || '').toLowerCase() === 'true'
+      && Number(ready.opt_cols) === 2) {
+      dbInitialized = true;
+      debug('数据库已就绪（快路径，单次查询）');
+      return;
+    }
+  } catch (_) {
+    // 忽略并走完整初始化流程
+  }
   
   try {
     const SettingTableExists = await db.prepare(`

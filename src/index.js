@@ -12,7 +12,7 @@ import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from './middlewar
 import { getServerDetail, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration } from './utils/cache.js';
 import { AppError, createSuccessResponse, createUnauthorizedResponse, createBadRequestResponse, createNotFoundResponse, createErrorResponse } from './utils/errors.js';
 import { verifyTurnstileToken } from './utils/common.js';
-import { getCorsAllowedOrigins, createOptionsResponse, applyCors } from './utils/cors.js';
+import { getCorsAllowedOrigins, createOptionsResponse, applyCors, applySecurityHeaders } from './utils/cors.js';
 import { getRemoteVersion } from './utils/version.js';
 import {
   HISTORY_ALL_QUERY_COLUMNS
@@ -191,6 +191,13 @@ export default {
     const method = request.method;
     const path = url.pathname;
 
+    // 明文 HTTP 强制 301 跳转 HTTPS（不依赖控制台 Always Use HTTPS 开关；本地测试地址除外）
+    if (url.protocol === 'http:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
+      const httpsUrl = new URL(request.url);
+      httpsUrl.protocol = 'https:';
+      return Response.redirect(httpsUrl.toString(), 301);
+    }
+
     const corsAllowedOrigins = getCorsAllowedOrigins(env);
     
     if (!env.API_SECRET || env.API_SECRET.length === 0) {
@@ -199,7 +206,7 @@ export default {
     }
     
     if (method === 'OPTIONS') {
-      return createOptionsResponse(request, corsAllowedOrigins);
+      return applySecurityHeaders(createOptionsResponse(request, corsAllowedOrigins), request);
     }
 
     if (method === 'GET' && path === '/admin/') {
@@ -209,7 +216,7 @@ export default {
       target.search = '';
       // 与前端入口地址统一为 #/admin 形式；旧式 #admin 由前端归一化兼容
       target.hash = `/admin${search}`;
-      return Response.redirect(target.toString(), 302);
+      return applySecurityHeaders(Response.redirect(target.toString(), 302), request);
     }
 
     if (method === 'GET' && path.startsWith('/assets/')) {
@@ -457,6 +464,19 @@ export default {
 
         return applyCors(response, request, corsAllowedOrigins);
       }
+    }
+
+    // 未匹配的 API 路径返回 JSON 404，不再回退到前端 HTML
+    if (isApiRequest) {
+      return applyCors(createNotFoundResponse(), request, corsAllowedOrigins);
+    }
+
+    // 点文件（.git/.env/.DS_Store 等）一律 404，避免 SPA 回退返回 200 HTML
+    if (path.startsWith('/.')) {
+      return applyCors(new Response('Not Found', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
+      }), request, corsAllowedOrigins);
     }
 
     const fullSettings = await loadSettings(env.DB);

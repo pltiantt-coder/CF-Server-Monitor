@@ -1,7 +1,5 @@
 const TURNSTILE_DOMAIN = 'https://challenges.cloudflare.com';
 const INSIGHTS_DOMAIN = 'https://static.cloudflareinsights.com';
-const FONTS_API_DOMAIN = 'https://fonts.googleapis.com';
-const FONTS_STATIC_DOMAIN = 'https://fonts.gstatic.com';
 const RAW_GITHUB_DOMAIN = 'https://raw.githubusercontent.com';
 const DEFAULT_CONNECT_DOMAINS = [
   'https://api.github.com',
@@ -65,15 +63,24 @@ export function buildApiDomainsWithWs(rawApiDomains) {
   return domains;
 }
 
-export function buildCspHeader({ staticDomains = [], apiDomains = [] } = {}) {
+export async function computeCspScriptHash(scriptText) {
+  const data = new TextEncoder().encode(String(scriptText || ''));
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  const base64 = btoa(String.fromCharCode(...new Uint8Array(digest)));
+  return `'sha256-${base64}'`;
+}
+
+export function buildCspHeader({ staticDomains = [], apiDomains = [], scriptHashes = [] } = {}) {
   const imgSources = ["'self'", TURNSTILE_DOMAIN, RAW_GITHUB_DOMAIN, ...staticDomains, 'data:'];
+  // 内联脚本仅通过 SHA-256 哈希放行（custom_script / custom_head 注入的脚本），不再使用 'unsafe-inline'
+  const scriptSources = ["'self'", TURNSTILE_DOMAIN, INSIGHTS_DOMAIN, ...staticDomains, ...scriptHashes];
   return [
     buildDirective('default-src', ["'self'"]),
-    buildDirective('script-src', ["'self'", "'unsafe-inline'", TURNSTILE_DOMAIN, INSIGHTS_DOMAIN, ...staticDomains]),
-    buildDirective('style-src', ["'self'", "'unsafe-inline'", TURNSTILE_DOMAIN, FONTS_API_DOMAIN, ...staticDomains]),
+    buildDirective('script-src', scriptSources),
+    buildDirective('style-src', ["'self'", "'unsafe-inline'", TURNSTILE_DOMAIN, ...staticDomains]),
     buildDirective('img-src', imgSources),
     buildDirective('media-src', imgSources),
-    buildDirective('font-src', ["'self'", TURNSTILE_DOMAIN, FONTS_STATIC_DOMAIN, ...staticDomains]),
+    buildDirective('font-src', ["'self'", TURNSTILE_DOMAIN, ...staticDomains]),
     buildDirective('connect-src', ["'self'", TURNSTILE_DOMAIN, INSIGHTS_DOMAIN, RAW_GITHUB_DOMAIN, ...DEFAULT_CONNECT_DOMAINS, ...apiDomains]),
     buildDirective('frame-src', [TURNSTILE_DOMAIN]),
     buildDirective('frame-ancestors', ["'none'"]),
